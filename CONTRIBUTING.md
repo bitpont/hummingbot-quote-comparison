@@ -18,6 +18,6 @@ Review changes on the first Monday of each month. Skip a release when there are 
 
 1. Update `VERSION` and [the changelog](CHANGELOG.md). Describe compatibility and any migration steps.
 2. Run the tests and the documented example. Check the exact revision on the default branch.
-3. Tag that commit as `vMAJOR.MINOR.PATCH`. The release job checks the version and publishes after tests pass. Verify the release links and archive contents.
+3. Merge the reviewed version change into main. In the Bitpont repository, a change to `VERSION` in the latest commit triggers a tagged GitHub release after the tests pass. Verify the release links and archive contents.
 
 Contributions are distributed under the [integration license](LICENSE).

@@ -3,7 +3,6 @@ on:
   pull_request:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,7 +25,7 @@ jobs:
       - run: python compare.py --replay example.json
 
   release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'bitpont'
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -36,14 +35,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check release version
-        run: |
-          version="$(cat VERSION)"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$GITHUB_REF_NAME" = "v$version"
-          grep -Fq "## $version " CHANGELOG.md
-          awk '/^## / {if (++n == 2) exit} n == 1' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
-      - name: Publish tagged source
+          fetch-depth: 2
+      - name: Publish when the version changes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+        run: |
+          set -euo pipefail
+          if git rev-parse --verify --quiet HEAD^ >/dev/null && git diff --quiet HEAD^ HEAD -- VERSION; then
+            echo "Version unchanged"
+            exit 0
+          fi
+          version="$(cat VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fq "## $version " CHANGELOG.md
+          awk '/^## / {if (++n == 2) exit} n == 1' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -Fq "## $version " "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"
