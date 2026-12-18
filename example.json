@@ -1,0 +1,26 @@
+{
+  "book": {
+    "venue": "binance_paper_trade",
+    "pair": "SOL-USDC",
+    "observed_at": "2026-01-01T12:00:00Z",
+    "bids": [["100", "2"], ["99.90", "3"], ["99.70", "8"]]
+  },
+  "quotes": [
+    {
+      "sol": "1",
+      "observed_at": "2026-01-01T12:00:01Z",
+      "out_usdc": "99.85",
+      "min_usdc": "99.35075",
+      "fee_note": "0.004 SOL (illustrative input fee)"
+    },
+    {
+      "sol": "10",
+      "observed_at": "2026-01-01T12:00:03Z",
+      "out_usdc": "997.50",
+      "min_usdc": "992.5125",
+      "fee_note": "0.04 SOL (illustrative input fee)"
+    }
+  ],
+  "taker_bps": "10",
+  "as_of": "2026-01-01T12:00:04Z"
+}
