@@ -3,8 +3,9 @@
 Copy this file to scripts/ before starting the paper client. If the client
 is already open, restart it after copying the file. In Hummingbot, run
 `create --v2-config capture_sol_bids`, then `start --v2 <saved_config.yml>`.
-Use an empty controllers_config. Copy the JSON object from the INFO log,
-omitting the log prefix, then run `stop`. Restart to sample again.
+Use an empty controllers_config. Set BITPONT_BOOK_DIR before starting the
+client to export book.json in an existing absolute directory. Otherwise
+copy the JSON object from the INFO log. Run `stop` and restart to sample again.
 
 observed_at is the local UTC observation time. Each [price, amount] is a
 full bid level in USDC per SOL and SOL. The last level may exceed the target.
@@ -16,6 +17,8 @@ import os
 from datetime import datetime, timezone
 from decimal import Decimal
 from itertools import islice
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from hummingbot.strategy.strategy_v2_base import StrategyV2Base, StrategyV2ConfigBase
 
@@ -23,6 +26,23 @@ VENUE = "binance_paper_trade"
 PAIR = "SOL-USDC"
 TARGET_SOL = Decimal("10")
 MAX_LEVELS = 50
+
+
+def export_book(directory, line):
+    """Publish a complete file without replacing an earlier observation."""
+    directory = Path(directory)
+    if not directory.is_absolute():
+        raise ValueError("BITPONT_BOOK_DIR must be an absolute directory.")
+    staged = NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory,
+                                prefix=".bitpont-book-", delete=False)
+    try:
+        with staged:
+            staged.write(line + "\n")
+        # A hard link publishes the closed file in one step and fails if
+        # book.json already exists, even if another capture just created it.
+        os.link(staged.name, directory / "book.json")
+    finally:
+        Path(staged.name).unlink(missing_ok=True)
 
 
 class CaptureSolBidsConfig(StrategyV2ConfigBase):
@@ -79,5 +99,20 @@ class CaptureSolBids(StrategyV2Base):
             "bids": bids,
             "venue": VENUE,
         }
-        self.logger().info(json.dumps(snapshot, separators=(",", ":")))
+        line = json.dumps(snapshot, separators=(",", ":"))
+        self.logger().info(line)
         self._captured = True
+        directory = os.environ.get("BITPONT_BOOK_DIR")
+        if not directory:
+            return
+        try:
+            export_book(directory, line)
+        except FileExistsError:
+            self.logger().warning("Existing book.json left unchanged. Use the logged snapshot.")
+        except (OSError, ValueError) as exc:
+            self.logger().warning(
+                f"Cannot confirm book.json export ({type(exc).__name__}). "
+                "Check BITPONT_BOOK_DIR and use the logged snapshot."
+            )
+        else:
+            self.logger().info("Saved book.json in BITPONT_BOOK_DIR.")
