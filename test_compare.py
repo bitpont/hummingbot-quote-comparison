@@ -4,8 +4,9 @@ import io
 import json
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import compare
 
@@ -32,6 +33,13 @@ class TestComparison(unittest.TestCase):
         self.book["bids"] = [["100", "9.9999"]]
         result = self.render()
         self.assertIn("Insufficient recorded bids", result)
+        self.assertEqual(result.count("Quoted output minus"), 1)
+
+    def test_stale_quote_with_insufficient_depth_reports_both_reasons(self):
+        self.book["bids"] = [["100", "3"]]
+        self.quotes[1]["observed_at"] = "2026-01-01T11:59:33Z"
+        result = self.render()
+        self.assertIn("Stale observation (over 30s). Insufficient recorded bids. Difference withheld.", result)
         self.assertEqual(result.count("Quoted output minus"), 1)
 
     def test_check_pair_levels_and_values(self):
@@ -81,6 +89,33 @@ class TestComparison(unittest.TestCase):
             compare.main()
         self.assertIn("Book older", errors.getvalue())
         fetch.assert_not_called()
+
+    @patch("compare.fetch_quote")
+    def test_book_expiring_between_requests_skips_second_quote(self, fetch):
+        observed = compare.timestamp(self.book["observed_at"])
+        fetch.return_value = self.quotes[0]
+        with patch("sys.argv", ["compare.py", "--book", "book.json", "--taker-bps", "10"]), \
+                patch.object(Path, "read_text", return_value=json.dumps(self.book)), \
+                patch("compare.datetime", wraps=datetime) as clock, \
+                redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit) as failure:
+            clock.now.side_effect = [observed + timedelta(seconds=29), observed + timedelta(seconds=31)]
+            compare.main()
+        self.assertEqual(failure.exception.code, 2)
+        self.assertIn("Remaining quotes skipped.", errors.getvalue())
+        fetch.assert_called_once_with(1)
+
+    @patch("compare.fetch_quote")
+    def test_book_at_cutoff_allows_both_requests_but_can_expire_during_second(self, fetch):
+        observed = compare.timestamp(self.book["observed_at"])
+        fetch.side_effect = self.quotes
+        with patch("sys.argv", ["compare.py", "--book", "book.json", "--taker-bps", "10"]), \
+                patch.object(Path, "read_text", return_value=json.dumps(self.book)), \
+                patch("compare.datetime", wraps=datetime) as clock, redirect_stdout(io.StringIO()) as output:
+            clock.now.side_effect = [observed + timedelta(seconds=s) for s in (29, 30, 31)]
+            compare.main()
+        self.assertEqual(fetch.call_args_list, [call(1), call(10)])
+        self.assertEqual(output.getvalue().count("Stale observation"), 2)
+        self.assertNotIn("Quoted output minus", output.getvalue())
 
 
 if __name__ == "__main__":

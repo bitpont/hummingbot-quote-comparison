@@ -1,6 +1,7 @@
 """Log one read-only SOL-USDC bid snapshot in Hummingbot v2.18.0.
 
-Copy this file to scripts/. In the Hummingbot client, run
+Copy this file to scripts/ before starting the paper client. If the client
+is already open, restart it after copying the file. In Hummingbot, run
 `create --v2-config capture_sol_bids`, then `start --v2 <saved_config.yml>`.
 Use an empty controllers_config. Copy the JSON object from the INFO log,
 omitting the log prefix, then run `stop`. Restart to sample again.

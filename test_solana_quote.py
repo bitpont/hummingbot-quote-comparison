@@ -20,7 +20,8 @@ class QuoteTest(unittest.TestCase):
             "submitted": False, "outAmount": "120000001", "minOut": "119400000", "feeReady": True,
             "fee": {"amount": "480000", "side": "output", "mint": USDC, "amountSource": "provider"},
         }
-        self.response.read.side_effect = lambda limit: json.dumps({"requestId": "test", "data": self.data}).encode()
+        self.envelope = {"requestId": "test", "state": "available", "data": self.data}
+        self.response.read.side_effect = lambda limit: json.dumps(self.envelope).encode()
 
     def test_exact_quote_only(self):
         quote = fetch_quote(1)
@@ -65,6 +66,16 @@ class QuoteTest(unittest.TestCase):
                 fetch_quote(1)
             self.conn.request.assert_called_once()
         self.response.read.assert_not_called()
+
+    def test_only_available_quote_can_enter_comparison(self):
+        for state in ("stale", "partial", "unavailable", "unknown", None):
+            with self.subTest(state=state):
+                if state is None:
+                    self.envelope.pop("state")
+                else:
+                    self.envelope["state"] = state
+                with self.assertRaisesRegex(ValueError, "available"):
+                    fetch_quote(1)
 
     def test_unusable_body(self):
         self.response.read.side_effect = [b"{}", b"invalid", b" " * (MAX_BYTES + 1), TimeoutError()]

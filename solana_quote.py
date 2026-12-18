@@ -58,6 +58,9 @@ def fetch_quote(size: int) -> dict:
 
     if not isinstance(result, dict) or result.get("error") or not isinstance(result.get("requestId"), str):
         raise ValueError("Invalid quote response")
+    # A recent local receipt time cannot make partial or stale data current.
+    if result.get("state") != "available":
+        raise ValueError("Expected an available quote. Capture a fresh book before trying again.")
     data = result.get("data")
     if not isinstance(data, dict) or data.get("submitted") is not False:
         raise ValueError("Expected an unsubmitted quote")
