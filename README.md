@@ -2,7 +2,7 @@
 
 How much USDC would a sale of 1 SOL or 10 SOL return at the bids you can see? This example walks the same Hummingbot snapshot twice, applies a taker fee you specify and compares each result with the corresponding [Bitpont](https://www.bitpont.com/swap/sol/usdc/) estimate on Solana.
 
-The scripts are read-only. They never accept keys, connect a wallet, post an order, build a transaction or sign one. The included replay runs entirely offline.
+The scripts read market data and can optionally save a local snapshot. They never accept keys, connect a wallet, post an order, build a transaction or sign one. The included replay runs entirely offline.
 
 ## Try it in a minute
 
@@ -24,10 +24,26 @@ The sign changes because the larger hypothetical sale consumes deeper bids. Each
 
 ## Use your own observation
 
-1. In a clean [Hummingbot v2.18.0](https://github.com/hummingbot/hummingbot/tree/v2.18.0) paper instance, copy only [capture_sol_bids.py](capture_sol_bids.py) into `scripts/`. Leave Binance in the paper trading settings. Public market data for SOL-USDC must be available to your instance.
-2. In the Hummingbot client, run `create --v2-config capture_sol_bids`. Keep the controller list empty. Save the configuration, then run `start --v2 <saved_config.yml>` using the saved filename.
-3. When the feed is ready, the script logs one JSON object. Copy just that object from the INFO log into `book.json` in this directory. The shape matches the inner `book` object in the example. There is no need to share a log file.
-4. In a separate terminal, run the following command promptly. Replace 10 with your own assumed taker fee in basis points. Run `stop` in Hummingbot after capture. Restart the script for a new snapshot.
+The book must be at most 30 seconds old when each quote request starts. To save time, prepare the comparison command in a second terminal and enable direct export before starting Hummingbot.
+
+### Choose where the snapshot goes
+
+By default the capture script logs a single JSON object. For **direct export**, run this command in the comparison repository, then launch the paper client from the same shell so it inherits the setting.
+
+```sh
+export BITPONT_BOOK_DIR="$PWD"
+```
+
+In PowerShell use `$env:BITPONT_BOOK_DIR = (Get-Location).Path`. You can also set the variable to another existing, writable absolute directory. For a container, set it inside the container to a directory mounted on the host. Pass the corresponding host path to `--book`.
+
+The script writes the snapshot to a temporary file, closes it and creates `book.json` using a hard link. It never replaces an existing file. If the directory is missing, hard links are unsupported or the name is taken, check the warning and use the logged JSON instead. Treat any existing `book.json` as an older observation. There are no automatic retries.
+
+### Capture and compare
+
+1. In a clean [Hummingbot v2.18.0](https://github.com/hummingbot/hummingbot/tree/v2.18.0) paper instance, copy only [capture_sol_bids.py](capture_sol_bids.py) into `scripts/` before starting the client. Restart an already running client to pick up the script and environment. Leave Binance in the paper trading settings. Public SOL-USDC data must be available.
+2. Run `create --v2-config capture_sol_bids` in Hummingbot. Keep the controller list empty. Save the configuration, then run `start --v2 <saved_config.yml>` using the saved filename.
+3. Wait for `Saved book.json` if you enabled export. For manual capture, copy only the JSON object from the INFO log into a fresh file. The shape matches the inner `book` object in the example.
+4. Run the command below promptly in the comparison repository, using your snapshot path and assumed taker fee in basis points. Run `stop` in Hummingbot after capture. For another export, move the earlier snapshot aside or choose a fresh directory before restarting.
 
 ```sh
 python3 compare.py --book book.json --taker-bps 10
@@ -35,10 +51,12 @@ python3 compare.py --book book.json --taker-bps 10
 
 The comparison requests 1 SOL and 10 SOL quotes in sequence from the public [Bitpont API](https://www.bitpont.com/developers/api-reference/) using only the two mints, the input size in lamports and 50 bps slippage. It sends no order-book data. The client calls only `POST /api/v1/agent/swap/solana/quote`. A failure, rate limit or unexpected response ends the run without retries.
 
+The script checks the book's age before **each** request. If the first request starts at 29 seconds and finishes at 31 seconds, the script skips the second request and asks for a fresh snapshot. An HTTP 200 response must also have [state](https://www.bitpont.com/developers/errors/) `available`. The client rejects partial, stale or missing states even when the response contains an amount.
+
 ## Reading the result
 
 - **Depth.** The paper connector supplies a Binance spot snapshot. Capture stops at 10 SOL of cumulative bids or 50 levels. The last fill uses only the amount needed. Insufficient depth suppresses the difference for that size.
-- **Time.** UTC timestamps reflect the local read of the bids and receipt of each response. They cannot establish exchange feed freshness. Keep the clocks aligned. An input book older than 30 seconds stops live requests. Differences are also withheld if either observation is over 30 seconds old at comparison time. This is an example cutoff. Replay uses the fixture’s fixed `as_of` clock.
+- **Time.** UTC timestamps reflect the local read of the bids and receipt of each response. They cannot establish exchange feed freshness. Keep the clocks aligned. If either observation is over 30 seconds old at comparison time, the script withholds the difference and reports any missing depth as well. This is an example cutoff. Replay uses the fixture’s fixed `as_of` clock.
 - **Units.** The bids use USDC per SOL and SOL. The API takes 1,000,000,000 base units per SOL. USDC output uses 1,000,000 base units per USDC. The script compares the expected `outAmount` and prints the separate slippage threshold `minOut`.
 - **Costs.** The book assumes a proportional fee charged in USDC. The [reported swap fee](https://www.bitpont.com/fees/) is shown in its own asset without a second deduction. Collection readiness does not guarantee execution. Network fees, token account rent, withdrawal and other transfer costs are outside the calculation. A balance on an exchange and tokens in a wallet have different settlement conditions.
 

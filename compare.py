@@ -87,18 +87,21 @@ def report(book, quotes, taker_bps, now):
         lines.extend(["", f"{size} SOL | Bitpont at {quote['observed_at']} (age {quote_age:.3f}s)",
                       f"  Quoted {out:.6f} USDC, minOut {floor:.6f} USDC",
                       f"  Reported fee: {quote['fee_note']}"])
+        reasons = []
+        if max(book_age, quote_age) > MAX_AGE:
+            reasons.append(f"Stale observation (over {MAX_AGE}s).")
         fills = walk(bids, size)
         if fills is None:
-            lines.append("  Insufficient recorded bids. Difference withheld.")
-            continue
-        gross = sum(price * amount for price, amount in fills)
-        fee = gross * rate
-        lines.append("  Bids used (SOL @ USDC): " + ", ".join(f"{a:f} @ {p:f}" for p, a in fills))
-        lines.append(f"  Gross {gross:.6f} - taker fee {fee:.6f} = {gross - fee:.6f} USDC")
-        if max(book_age, quote_age) > MAX_AGE:
-            lines.append(f"  Stale observation (over {MAX_AGE}s). Difference withheld.")
+            reasons.append("Insufficient recorded bids.")
         else:
-            lines.append(f"  Quoted output minus book after fee: {out - (gross - fee):+.6f} USDC")
+            gross = sum(price * amount for price, amount in fills)
+            fee = gross * rate
+            lines.append("  Bids used (SOL @ USDC): " + ", ".join(f"{a:f} @ {p:f}" for p, a in fills))
+            lines.append(f"  Gross {gross:.6f} - taker fee {fee:.6f} = {gross - fee:.6f} USDC")
+            if not reasons:
+                lines.append(f"  Quoted output minus book after fee: {out - (gross - fee):+.6f} USDC")
+        if reasons:
+            lines.append("  " + " ".join(reasons) + " Difference withheld.")
     lines.extend(["", "Estimates only. Network, transfer and account costs are excluded.",
                   "Observation times are local. Quotes and fills are not guaranteed."])
     return "\n".join(lines)
@@ -124,9 +127,12 @@ def main():
             fee_rate(args.taker_bps)
             book = json.loads(args.book.read_text(encoding="utf-8"))
             levels(book)
-            if age(book, datetime.now(timezone.utc)) > MAX_AGE:
-                parser.error("Book older than 30s. Capture a new snapshot. No quotes requested.")
-            quotes = [fetch_quote(size) for size in SIZES]
+            quotes = []
+            for size in SIZES:
+                if age(book, datetime.now(timezone.utc)) > MAX_AGE:
+                    skipped = "Remaining quotes skipped." if quotes else "No quotes requested."
+                    parser.error(f"Book older than {MAX_AGE}s. Capture a new snapshot. {skipped}")
+                quotes.append(fetch_quote(size))
             result = report(book, quotes, args.taker_bps, datetime.now(timezone.utc))
         print(result)
     except (OSError, KeyError, ValueError, TypeError, RecursionError) as exc:
