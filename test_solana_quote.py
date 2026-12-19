@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 from solana_quote import MAX_BYTES, SOL, USDC, fetch_quote
@@ -18,7 +19,9 @@ class QuoteTest(unittest.TestCase):
         self.data = {
             "inputMint": SOL, "outputMint": USDC, "amount": "1000000000", "slippageBps": 50,
             "submitted": False, "outAmount": "120000001", "minOut": "119400000", "feeReady": True,
-            "fee": {"amount": "480000", "side": "output", "mint": USDC, "amountSource": "provider"},
+            "fee": {"amount": "481927", "side": "output", "mint": USDC, "amountSource": "provider",
+                    "feeBps": 40, "bps": 40, "recipient": "Dy1rNjNSqYNtdCj2YqKFLp4uytBXEUW712PGatynn74H",
+                    "account": "3jxYbKdyyVvnucTBMnUEXGiK6BCJvFHuDUcJx9qUCptA", "collectionAccountState": "ready"},
         }
         self.envelope = {"requestId": "test", "state": "available", "data": self.data}
         self.response.read.side_effect = lambda limit: json.dumps(self.envelope).encode()
@@ -33,16 +36,86 @@ class QuoteTest(unittest.TestCase):
         self.assertEqual(headers, {"Content-Type": "application/json"})
         self.assertEqual(quote["out_usdc"], "120.000001")
         self.assertEqual(quote["min_usdc"], "119.400000")
-        self.assertIn("0.480000 USDC", quote["fee_note"])
+        self.assertIn("0.481927 USDC", quote["fee_note"])
         self.assertTrue(quote["observed_at"].endswith("Z"))
         self.conn.close.assert_called_once()
 
     def test_ten_sol_input_fee(self):
         self.data.update(amount="10000000000", feeReady=False)
-        self.data["fee"].update(side="input", mint=SOL, amount="40000000", amountSource="input-estimate")
+        self.data["fee"].update(side="input", mint=SOL, amount="40000000", amountSource="input-estimate",
+                                collectionAccountState="unavailable", account=None)
         quote = fetch_quote(10)
         self.assertEqual(quote["sol"], "10")
         self.assertEqual(quote["fee_note"], "0.040000000 SOL (input, input-estimate, collection not ready)")
+
+    def test_ready_fee_requires_matching_terms_and_account_evidence(self):
+        for key, value in (("feeBps", 0), ("bps", 39), ("recipient", "B" * 44),
+                           ("amountSource", "input-estimate"), ("mint", SOL), ("amount", "0"),
+                           ("account", "B" * 44), ("amount", "480000"),
+                           ("amount", str(2**64)), ("account", None), ("account", "invalid"),
+                           ("collectionAccountState", "invalid"), ("collectionAccountState", "missing"),
+                           ("collectionAccountState", "unavailable")):
+            with self.subTest(key=key, value=value), patch.dict(self.data["fee"], {key: value}):
+                with self.assertRaises(ValueError):
+                    fetch_quote(1)
+        for key in ("feeBps", "bps", "recipient", "account", "collectionAccountState"):
+            with self.subTest(missing=key), patch.dict(self.data["fee"]):
+                del self.data["fee"][key]
+                with self.assertRaises(ValueError):
+                    fetch_quote(1)
+
+    def test_minimum_one_unit_below_rounded_tolerance(self):
+        self.data["minOut"] = "119399999"
+        with self.assertRaisesRegex(ValueError, "tolerance"):
+            fetch_quote(1)
+
+    def test_explicit_stale_freshness_overrides_available_state(self):
+        self.envelope["freshness"] = "stale"
+        with self.assertRaisesRegex(ValueError, "available"):
+            fetch_quote(1)
+        self.envelope["freshness"] = "unknown"
+        self.assertEqual(fetch_quote(1)["out_usdc"], "120.000001")
+
+    def test_fee_rounding_only_on_net_output(self):
+        for amount in ("481926", "481928"):
+            with patch.dict(self.data["fee"], amount=amount):
+                fetch_quote(1)
+        for amount in ("481925", "481929"):
+            with patch.dict(self.data["fee"], amount=amount), self.assertRaisesRegex(ValueError, "fee amount"):
+                fetch_quote(1)
+        with patch.dict(self.data["fee"], side="input", mint=SOL, account="A" * 44, amount="3999999"):
+            with self.assertRaisesRegex(ValueError, "fee amount"):
+                fetch_quote(1)
+        with patch.dict(self.data, feeReady=False), self.assertRaisesRegex(ValueError, "collection"):
+            fetch_quote(1)
+
+    def test_required_input_and_request_id(self):
+        for request_id in (None, " ", 1):
+            with patch.dict(self.envelope, requestId=request_id), self.assertRaises(ValueError):
+                fetch_quote(1)
+        for key in ("amount", "inputMint", "outputMint", "slippageBps", "submitted", "feeReady"):
+            with self.subTest(key=key), patch.dict(self.data):
+                del self.data[key]
+                with self.assertRaises(ValueError):
+                    fetch_quote(1)
+
+    @patch("solana_quote.datetime")
+    def test_rejects_bad_markers_on_either_layer(self, clock):
+        now = 1_800_000_000_000
+        clock.now.return_value = datetime.fromtimestamp(now / 1000, timezone.utc)
+        with patch.dict(self.envelope, servedAt=now - 19999, expiresAt=now + 1):
+            fetch_quote(1)
+        markers = (
+            {"error": {}}, {"error": ""}, {"available": False}, {"state": "partial"}, {"status": "pending"},
+            {"freshness": "expired"}, {"partial": True}, {"isPartial": True}, {"degraded": True},
+            {"stale": True}, {"expired": True}, {"executable": True}, {"submitted": True},
+            {"servedAt": now - 20_000}, {"servedAt": now + 30_001}, {"expiresAt": now},
+            {"servedAt": now + 100, "expiresAt": now + 90}, {"expiresAt": "unknown"},
+        )
+        for layer in (self.envelope, self.data):
+            for flag in markers:
+                with self.subTest(flag=flag), patch.dict(layer, flag), self.assertRaises(ValueError):
+                    fetch_quote(1)
 
     def test_invalid_size_never_connects(self):
         for size in (True, 1.0, "10", -1, 0, 100):

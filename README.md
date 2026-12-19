@@ -53,6 +53,8 @@ The comparison requests 1 SOL and 10 SOL quotes in sequence from the public [Bit
 
 The script checks the book's age before **each** request. If the first request starts at 29 seconds and finishes at 31 seconds, the script skips the second request and asks for a fresh snapshot. An HTTP 200 response must also have [state](https://www.bitpont.com/developers/errors/) `available`. The client rejects partial, stale or missing states even when the response contains an amount.
 
+For live quotes, the client checks the [Bitpont fee terms](https://www.bitpont.com/fees/), including the 40 bps rate, treasury authority, fee mint, USDC collection account and reported fee amount. An output fee can differ by one base unit due to rounding. When the service supplies a timestamp, this example requires a quote served less than 20 seconds ago and allows up to 30 seconds of forward clock skew. It rejects a ready flag without a positive fee and a ready collection account. It also checks the minimum against 50 bps slippage, rounding down to a whole USDC base unit. The paper taker fee is a separate assumption.
+
 ## Reading the result
 
 - **Depth.** The paper connector supplies a Binance spot snapshot. Capture stops at 10 SOL of cumulative bids or 50 levels. The last fill uses only the amount needed. Insufficient depth suppresses the difference for that size.
