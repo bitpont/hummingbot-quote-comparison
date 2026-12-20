@@ -59,6 +59,15 @@ class TestComparison(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.render()
 
+    def test_first_quote_expires_while_waiting_for_second(self):
+        now = int(self.now.timestamp() * 1000)
+        self.quotes[0]["review_until_ms"] = now
+        self.quotes[1]["review_until_ms"] = now + 1
+        result = self.render()
+        self.assertEqual(result.count("Quoted output minus"), 1)
+        self.assertIn("Quote expired. Difference withheld.", result)
+        self.assertNotIn("-0.050000 USDC", result)
+
     def test_age_is_per_observation(self):
         self.quotes[0]["observed_at"] = "2026-01-01T11:59:33Z"
         self.assertEqual(self.render().count("Stale observation"), 1)

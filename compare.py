@@ -88,6 +88,10 @@ def report(book, quotes, taker_bps, now):
                       f"  Quoted {out:.6f} USDC, minOut {floor:.6f} USDC",
                       f"  Reported fee: {quote['fee_note']}"])
         reasons = []
+        # The first live quote can expire while we wait for the second one.
+        deadline = quote.get("review_until_ms")
+        if deadline is not None and int(now.timestamp() * 1000) >= deadline:
+            reasons.append("Quote expired.")
         if max(book_age, quote_age) > MAX_AGE:
             reasons.append(f"Stale observation (over {MAX_AGE}s).")
         fills = walk(bids, size)

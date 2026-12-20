@@ -1,9 +1,11 @@
 """Offline checks for the public quote client. No network access required."""
 
+import io
 import json
+from http.client import HTTPResponse
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from solana_quote import MAX_BYTES, SOL, USDC, fetch_quote
 
@@ -16,6 +18,7 @@ class QuoteTest(unittest.TestCase):
         self.conn = self.connect.return_value
         self.response = self.conn.getresponse.return_value
         self.response.status = 200
+        self.response.length = 0
         self.data = {
             "inputMint": SOL, "outputMint": USDC, "amount": "1000000000", "slippageBps": 50,
             "submitted": False, "outAmount": "120000001", "minOut": "119400000", "feeReady": True,
@@ -83,7 +86,7 @@ class QuoteTest(unittest.TestCase):
         for amount in ("481925", "481929"):
             with patch.dict(self.data["fee"], amount=amount), self.assertRaisesRegex(ValueError, "fee amount"):
                 fetch_quote(1)
-        with patch.dict(self.data["fee"], side="input", mint=SOL, account="A" * 44, amount="3999999"):
+        with patch.dict(self.data["fee"], side="input", mint=SOL, account="B3HiHN6tDz2frTVYCn29fcS8n1qV1jmR3Q27PPhvqrzh", amount="3999999"):
             with self.assertRaisesRegex(ValueError, "fee amount"):
                 fetch_quote(1)
         with patch.dict(self.data, feeReady=False), self.assertRaisesRegex(ValueError, "collection"):
@@ -130,6 +133,36 @@ class QuoteTest(unittest.TestCase):
                            ("outAmount", "1.5"), ("fee", None), ("feeReady", 1)):
             with self.subTest(key=key), patch.dict(self.data, {key: value}), self.assertRaises(ValueError):
                 fetch_quote(1)
+
+    def test_matching_wrapped_sol_collection_account_required(self):
+        self.data["fee"].update(side="input", mint=SOL, amount="4000000", amountSource="input-estimate")
+        for bad in (self.data["fee"]["account"], "1" * 32):
+            with patch.dict(self.data["fee"], account=bad), self.assertRaisesRegex(ValueError, "account"):
+                fetch_quote(1)
+        self.data["fee"]["account"] = "B3HiHN6tDz2frTVYCn29fcS8n1qV1jmR3Q27PPhvqrzh"
+        self.assertIn("0.004000000 SOL", fetch_quote(1)["fee_note"])
+
+    def test_truncated_200_even_with_parseable_quote(self):
+        raw = json.dumps(self.envelope).encode()
+        sock = Mock()
+        sock.makefile.return_value = io.BytesIO(
+            f"HTTP/1.1 200 OK\r\nContent-Length: {len(raw) + 1}\r\n\r\n".encode() + raw)
+        response = HTTPResponse(sock)
+        response.begin()
+        self.conn.getresponse.return_value = response
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            fetch_quote(1)
+        self.conn.close.assert_called_once()
+
+    @patch("solana_quote.datetime")
+    def test_shortest_live_deadline_wins(self, clock):
+        now = 1_800_000_000_000
+        clock.now.return_value = datetime.fromtimestamp(now / 1000, timezone.utc)
+        self.envelope.update(servedAt=now - 50, expiresAt=now + 10_000)
+        self.data.update(expiresAt=now + 5_000)
+        self.assertEqual(fetch_quote(1)["review_until_ms"], now + 5_000)
+        self.envelope["servedAt"] = now - 19_999
+        self.assertEqual(fetch_quote(1)["review_until_ms"], now + 1)
 
     def test_no_retry_or_redirect(self):
         for status in (301, 307, 400, 429, 503):

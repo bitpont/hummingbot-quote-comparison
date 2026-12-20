@@ -12,6 +12,7 @@ PATH = "/api/v1/agent/swap/solana/quote"
 MAX_BYTES = 65_536
 # The hosted solQuote schema fixes the fee rate and treasury authority for this pair.
 TREASURY = "Dy1rNjNSqYNtdCj2YqKFLp4uytBXEUW712PGatynn74H"
+SOL_ACCOUNT = "B3HiHN6tDz2frTVYCn29fcS8n1qV1jmR3Q27PPhvqrzh"
 USDC_ACCOUNT = "3jxYbKdyyVvnucTBMnUEXGiK6BCJvFHuDUcJx9qUCptA"
 FEE_BPS = 40
 SLIPPAGE_BPS = 50
@@ -45,10 +46,8 @@ def _fee_note(data):
     account = fee.get("account")
     if state not in ("ready", "missing", "invalid", "unavailable") or "account" not in fee:
         raise ValueError("Missing or invalid fee collection details")
-    if account is not None and (
-        not isinstance(account, str) or not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", account)
-        or (side == "output" and account != USDC_ACCOUNT)
-    ):
+    expected_account = SOL_ACCOUNT if side == "input" else USDC_ACCOUNT
+    if account is not None and account != expected_account:
         raise ValueError("Invalid collection account")
     if (state == "ready" and not account) or data["feeReady"] != (state == "ready" and amount > 0):
         raise ValueError("Inconsistent fee collection status")
@@ -76,6 +75,8 @@ def _check_current(item, now_ms):
         raise ValueError("Invalid quote time")
     if expiry is not None and (type(expiry) is not int or expiry <= max(now_ms, served or 0)):
         raise ValueError("Expired quote")
+    deadline = min(now_ms, served if served is not None else now_ms) + 20_000
+    return min(deadline, expiry) if expiry is not None else deadline
 
 
 def fetch_quote(size: int) -> dict:
@@ -94,6 +95,9 @@ def fetch_quote(size: int) -> dict:
         observed = datetime.now(timezone.utc)
         if len(raw) > MAX_BYTES:
             raise ValueError("Oversized quote response")
+        # A bounded read may return valid JSON before the declared HTTP body is complete.
+        if response.length:
+            raise ValueError("Incomplete quote response")
         result = json.loads(raw)
     except (OSError, HTTPException, json.JSONDecodeError, UnicodeError, RecursionError) as exc:
         raise ValueError(f"Bitpont quote failed ({type(exc).__name__})") from exc
@@ -107,8 +111,7 @@ def fetch_quote(size: int) -> dict:
     if not isinstance(data, dict) or data.get("submitted") is not False:
         raise ValueError("Expected an unsubmitted quote")
     now_ms = int(observed.timestamp() * 1000)
-    _check_current(result, now_ms)
-    _check_current(data, now_ms)
+    review_until = min(_check_current(result, now_ms), _check_current(data, now_ms))
     if type(data.get("slippageBps")) is not int or any(data.get(k) != v for k, v in params.items()):
         raise ValueError("Quote differs from requested pair, size or slippage")
     expected = _units(data.get("outAmount"), 6)
@@ -120,6 +123,7 @@ def fetch_quote(size: int) -> dict:
         raise ValueError("Quote minimum below the requested tolerance")
     return {
         "sol": str(size),
+        "review_until_ms": review_until,
         "observed_at": observed.isoformat().replace("+00:00", "Z"),
         "out_usdc": format(expected, "f"),
         "min_usdc": format(minimum, "f"),
