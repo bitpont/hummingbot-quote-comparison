@@ -4,6 +4,8 @@ How much USDC would a sale of 1 SOL or 10 SOL return at the bids you can see? Th
 
 The scripts read market data and can optionally save a local snapshot. They never accept keys, connect a wallet, post an order, build a transaction or sign one. The included replay runs entirely offline.
 
+To review the inputs before running the comparison, [open the Solana quote example](https://www.bitpont.com/help/ai-agents/swaps-and-limit-orders/#field-example) on Bitpont.com. In [hosted Bitpont MCP](https://www.bitpont.com/help/ai-agents/connect-bitpont-mcp/), use `bitpont_getTool` to inspect `bitpont_solQuote`. Check the two mint addresses, amount in lamports and slippage in basis points. This lookup does not request a quote or send your order book.
+
 ## Try it in a minute
 
 Use Python 3.10 or later in this directory. The replay and tests need only the standard library.
